@@ -2,22 +2,71 @@ const OPENROUTER_API_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const MODEL = "nvidia/nemotron-3-super-120b-a12b:free";
 console.log('Lisan Translate Background Active. Model:', MODEL);
 
-// Create context menu on install
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({
-    id: 'translateWithLisan',
-    title: 'Translate with Lisan',
-    contexts: ['selection']
+// Create context menu
+function createContextMenu() {
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: 'translateWithLisan',
+      title: 'Translate with Lisan',
+      contexts: ['selection']
+    });
   });
-});
+}
+
+chrome.runtime.onInstalled.addListener(createContextMenu);
+chrome.runtime.onStartup.addListener(createContextMenu);
 
 // Handle context menu clicks
-chrome.contextMenus.onClicked.addListener((info, tab) => {
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId === 'translateWithLisan' && info.selectionText) {
-    chrome.tabs.sendMessage(tab.id, {
-      action: 'triggerTranslation',
-      text: info.selectionText
-    });
+    // Show loading badge
+    chrome.action.setBadgeText({ text: '...' });
+    chrome.action.setBadgeBackgroundColor({ color: '#6366f1' });
+
+    // Perform translation
+    const result = await handleTranslation(info.selectionText);
+    
+    // Clear badge
+    chrome.action.setBadgeText({ text: '' });
+
+    if (!result.error) {
+      const data = {
+        original: info.selectionText,
+        translation: result.translation
+      };
+      
+      // Save to storage
+      await chrome.storage.local.set({ lastTranslation: data });
+      
+      // 1. Send to content script to show on-page
+      chrome.tabs.sendMessage(tab.id, {
+        action: 'showTranslation',
+        ...data
+      }).catch(() => {
+        // If content script is not ready, show notification
+        chrome.notifications.create({
+          type: 'basic',
+          iconUrl: 'icons/logo128.png',
+          title: 'Lisan Translation',
+          message: result.translation,
+          priority: 2
+        });
+      });
+      
+      // 2. Broadcast to popup if user manually opens it
+      chrome.runtime.sendMessage({
+        action: 'showTranslation',
+        ...data
+      }).catch(() => {});
+    } else {
+      chrome.notifications.create({
+        type: 'basic',
+        iconUrl: 'icons/logo128.png',
+        title: 'Lisan Error',
+        message: result.message || result.error,
+        priority: 2
+      });
+    }
   }
 });
 
